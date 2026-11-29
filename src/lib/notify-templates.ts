@@ -239,3 +239,131 @@ export function renderSms(
       return `${b}: order #${ref} was cancelled. Contact us if you need help.`;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Alerts for the store's own admins (not the customer). Same rules as above: pure functions
+// only. Sending lives in actions/order-alerts-server.ts.
+// ---------------------------------------------------------------------------
+
+export type AdminAlertContext = {
+  payOnDelivery: boolean;
+  customerPhone: string | null;
+  customerEmail: string | null;
+  city: string | null;
+  /** A sample alert sent from the settings screen: no order was placed. */
+  test?: boolean;
+};
+
+const adminOrdersUrl = (brand: NotifyBrand) => `${brand.siteUrl.replace(/\/$/, "")}/admin/orders`;
+
+/** Plain ASCII only: one stray character turns a 160 character SMS into a 70 character one. */
+const ascii = (s: string | null | undefined) =>
+  (s ?? "")
+    .normalize("NFD")
+    .replace(/[^\x20-\x7e]/g, "")
+    .trim();
+
+const adminItemLabel = (i: NotifyOrder["items"][number]) =>
+  `${i.qty} × ${i.name}${
+    i.size || i.unit === "box"
+      ? ` (${[i.size, i.unit === "box" ? `box of ${i.bottlesPerUnit ?? 1}` : ""].filter(Boolean).join(", ")})`
+      : ""
+  }`;
+
+export function renderAdminOrderEmail(
+  order: NotifyOrder,
+  brand: NotifyBrand,
+  ctx: AdminAlertContext,
+): { subject: string; text: string; html: string } {
+  const ref = orderRef(order.id);
+  const url = adminOrdersUrl(brand);
+  const how = ctx.payOnDelivery ? "pay on delivery" : "paid online";
+  const subject = `${ctx.test ? "[Test] " : ""}New order #${ref}: ${formatNGN(order.total)} (${how})`;
+  const payLine = ctx.payOnDelivery
+    ? `Pay on delivery: collect ${formatNGN(order.total)} when it arrives`
+    : "Paid online";
+  const lineTotal = (i: NotifyOrder["items"][number]) => formatNGN(i.price * i.qty);
+  const facts = (
+    [
+      ["Customer", order.customerName],
+      ["Phone", ctx.customerPhone],
+      ["Email", ctx.customerEmail],
+      ["Deliver to", order.address],
+    ] as [string, string | null][]
+  ).filter((f): f is [string, string] => Boolean(f[1]));
+  const footer = `You get this because you are an admin of ${brand.name}. Change or turn off your alerts in Admin, Settings.`;
+
+  const text = [
+    ...(ctx.test ? ["This is a test alert. No order was placed.", ""] : []),
+    `New order #${ref}`,
+    payLine,
+    "",
+    ...facts.map(([k, v]) => `${k}: ${v}`),
+    "",
+    "Items",
+    ...order.items.map((i) => `- ${adminItemLabel(i)}: ${lineTotal(i)}`),
+    `Subtotal: ${formatNGN(order.subtotal)}`,
+    ...(order.discount > 0 ? [`Discount: -${formatNGN(order.discount)}`] : []),
+    `Delivery: ${order.shipping > 0 ? formatNGN(order.shipping) : "Free"}`,
+    `Total: ${formatNGN(order.total)}`,
+    "",
+    `Open the orders screen: ${url}`,
+    "",
+    footer,
+  ].join("\n");
+
+  const row = (left: string, right: string, bold = false) =>
+    `<tr><td style="padding:6px 0;color:#4a3a36;${bold ? "font-weight:700;" : ""}">${left}</td><td style="padding:6px 0;text-align:right;color:#2a1f1c;${bold ? "font-weight:700;" : ""}">${right}</td></tr>`;
+
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f7f2e9;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f2e9;"><tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:12px;overflow:hidden;font-family:Helvetica,Arial,sans-serif;">
+<tr><td style="background:#5b1a24;padding:22px 28px;"><span style="font-family:Georgia,'Times New Roman',serif;font-size:22px;font-weight:700;letter-spacing:.04em;color:#f7f2e9;">${esc(brand.name)}</span></td></tr>
+<tr><td style="padding:28px;">
+${ctx.test ? `<p style="margin:0 0 16px;padding:10px 14px;background:#fff6dd;border:1px solid #ecd9a0;border-radius:8px;font-size:13px;color:#6b5a1f;">This is a test alert. No order was placed.</p>` : ""}
+<p style="margin:0 0 6px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#b08a3c;">New order</p>
+<h1 style="margin:0 0 8px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.2;color:#2a1f1c;">#${esc(ref)}</h1>
+<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#4a3a36;"><strong>${esc(formatNGN(order.total))}</strong>. ${esc(payLine)}.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;border:1px solid #eadfcf;border-radius:8px;background:#fbf7ef;"><tbody>${facts
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:8px 14px;color:#6b5a55;font-size:13px;width:30%;vertical-align:top;">${esc(k)}</td><td style="padding:8px 14px;color:#2a1f1c;font-size:14px;">${esc(v)}</td></tr>`,
+    )
+    .join("")}</tbody></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;border-top:1px solid #eadfcf;border-bottom:1px solid #eadfcf;margin:0 0 20px;"><tbody>
+${order.items.map((i) => row(esc(adminItemLabel(i)), esc(lineTotal(i)))).join("")}
+</tbody></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;margin:0 0 20px;"><tbody>
+${row("Subtotal", esc(formatNGN(order.subtotal)))}
+${order.discount > 0 ? row("Discount", `-${esc(formatNGN(order.discount))}`) : ""}
+${row("Delivery", order.shipping > 0 ? esc(formatNGN(order.shipping)) : "Free")}
+${row("Total", esc(formatNGN(order.total)), true)}
+</tbody></table>
+<p style="margin:0 0 24px;"><a href="${esc(url)}" style="display:inline-block;background:#5b1a24;color:#f7f2e9;text-decoration:none;font-weight:700;font-size:14px;padding:13px 26px;border-radius:999px;">Open the orders screen</a></p>
+<p style="margin:0;font-size:11px;line-height:1.5;color:#8a7a75;">${esc(footer)}</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>`;
+
+  return { subject, text, html };
+}
+
+/**
+ * The SMS version. Short, plain ASCII, and it carries no product names or customer details:
+ * the admin opens the orders screen for those. (Twilio's Nigeria rules are strict about
+ * alcohol-related content, see the README.)
+ */
+export function renderAdminOrderSms(
+  order: NotifyOrder,
+  brand: NotifyBrand,
+  ctx: AdminAlertContext,
+): string {
+  const units = order.items.reduce((n, i) => n + i.qty, 0);
+  const amount = `NGN ${Math.round(order.total).toLocaleString("en-NG")}`;
+  const city = ascii(ctx.city);
+  const how = ctx.payOnDelivery ? "Pay on delivery" : "Paid online";
+  const name = ascii(brand.name) || "Store";
+  return `${ctx.test ? "TEST " : ""}${name}: new order #${orderRef(order.id)}, ${amount}, ${units} item${units === 1 ? "" : "s"}${city ? `, ${city}` : ""}. ${how}. ${adminOrdersUrl(brand)}`;
+}

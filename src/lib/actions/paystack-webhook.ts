@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { notifyOrder } from "./notify-server";
+import { announceOrder } from "./order-alerts-server";
 
 // Paystack refund events → the status we store. needs-attention stays "pending" on purpose: the
 // refund still reserves its amount against the order, and gateway_status records why it's stuck.
@@ -65,8 +65,8 @@ export async function handlePaystackWebhook(request: Request): Promise<Response>
       .eq("payment_reference", reference);
     const { data: paidRows } = await (orderId ? update.eq("id", orderId) : update).select("id");
     // Confirm to the customer. The verify-on-return page can also reach this point for the
-    // same payment; notifyOrder de-duplicates, so whichever lands first sends, once.
-    for (const row of paidRows ?? []) await notifyOrder(row.id, "payment_received");
+    // same payment; announceOrder de-duplicates, so whichever lands first sends, once.
+    for (const row of paidRows ?? []) await announceOrder(row.id, "payment_received");
   }
 
   // Refund lifecycle events. Per Paystack's docs the payload is

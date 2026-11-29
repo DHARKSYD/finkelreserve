@@ -215,6 +215,24 @@ Not built: delivery-status webhooks from Twilio/SendGrid, automatic retries (use
 marketing messages. Pre-ticking the email box and the wording of the consent are judgement calls under
 Nigeria's data-protection law — have them checked, and make sure your privacy policy mentions these messages.
 
+## Admin order alerts (email and SMS)
+
+Every active admin is told when an order needs attention: a **pay-on-delivery** order the moment it is
+placed, an **online** order the moment its payment is confirmed (an unpaid checkout is not an order yet).
+It goes out through the same SendGrid and Twilio setup as the customer messages, so there is nothing new
+to configure.
+
+- **Email** is on by default, to the address the admin signs in with. **Text** is off until the admin adds a
+  Nigerian mobile number and turns it on, and it only sends where SMS is enabled (`NOTIFY_SMS_ENABLED`).
+- Each admin sets their own in **Admin, Settings, Order alerts**, which also has **Send test email** and
+  **Send test text** buttons.
+- Suspending or removing an admin (Admin, Team) stops their alerts at once.
+- The text is short plain ASCII: order number, amount, item count and city. It never names products or the
+  customer (see the Twilio rules above). The email carries the full details.
+- Every send is recorded in `admin_alert_log` (private, server only). The unique key
+  `(order, channel, recipient)` keeps it to one alert each when the webhook and the return page both fire.
+  There is no retry job: a failed alert is retried the next time that order's payment is confirmed.
+
 ## Wine Guide (blog)
 
 `/blog` and `/blog/<slug>` are served from typed content in `src/content/blog/` — no database, no Markdown

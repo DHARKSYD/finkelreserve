@@ -1,5 +1,11 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { renderEmail, renderSms, type NotifyEvent, type NotifyOrder } from "@/lib/notify-templates";
+import {
+  renderEmail,
+  renderSms,
+  type NotifyBrand,
+  type NotifyEvent,
+  type NotifyOrder,
+} from "@/lib/notify-templates";
 import { normalizeNgMobile } from "@/lib/phone";
 
 /**
@@ -55,7 +61,7 @@ async function timedFetch(url: string, init: RequestInit, ms = 10_000): Promise<
   }
 }
 
-async function sendEmail(
+export async function sendEmail(
   to: string,
   msg: { subject: string; text: string; html: string },
   brandName: string,
@@ -90,7 +96,7 @@ async function sendEmail(
   return { id: res.headers.get("x-message-id") };
 }
 
-async function sendSms(to: string, body: string): Promise<{ id: string | null }> {
+export async function sendSms(to: string, body: string): Promise<{ id: string | null }> {
   const sid = env("TWILIO_ACCOUNT_SID");
   const params = new URLSearchParams({ To: to, Body: body });
   const service = env("TWILIO_MESSAGING_SERVICE_SID");
@@ -195,6 +201,76 @@ type OrderRow = {
  * and this deployment is configured for. Safe to call from anywhere, any
  * number of times — see claim().
  */
+/** The store name and contact details that go into every message. */
+export async function loadBrand(): Promise<NotifyBrand> {
+  const { data: settings } = await db
+    .from("store_settings")
+    .select("store_name, support_email, support_phone")
+    .eq("id", true)
+    .maybeSingle();
+  return {
+    name: (settings?.store_name as string | undefined) || "Finkel Reserve",
+    supportEmail: (settings?.support_email as string | undefined) || null,
+    supportPhone: (settings?.support_phone as string | undefined) || null,
+    siteUrl: env("SITE_URL") || "https://finkelreserve.com",
+  };
+}
+
+export type NotifyContext = { row: OrderRow; order: NotifyOrder; brand: NotifyBrand };
+
+/**
+ * Loads an order with everything a message about it needs. Shared by the customer messages
+ * (notifyOrder below) and the admin alerts (order-alerts-server.ts). Null when the order is gone.
+ */
+export async function loadNotifyContext(orderId: string): Promise<NotifyContext | null> {
+  const [{ data: row }, { data: items }, brand] = await Promise.all([
+    db.from("orders").select("*").eq("id", orderId).maybeSingle(),
+    db
+      .from("order_items")
+      .select("name, size, qty, price, unit, bottles_per_unit")
+      .eq("order_id", orderId),
+    loadBrand(),
+  ]);
+  const o = row as OrderRow | null;
+  if (!o) return null;
+  const order: NotifyOrder = {
+    id: o.id,
+    customerName: o.customer_name,
+    total: Number(o.total),
+    subtotal: Number(o.subtotal),
+    shipping: Number(o.shipping),
+    discount: Number(o.discount),
+    address: [o.shipping_address, o.shipping_city, o.shipping_state]
+      .map((s) => (s ?? "").trim())
+      .filter(Boolean)
+      .join(", "),
+    items: (
+      (items ?? []) as {
+        name: string;
+        size: string | null;
+        qty: number;
+        price: number;
+        unit: string | null;
+        bottles_per_unit: number | null;
+      }[]
+    ).map((i) => ({
+      name: i.name,
+      size: i.size ?? "",
+      qty: i.qty,
+      price: Number(i.price),
+      unit: i.unit === "box" ? ("box" as const) : ("bottle" as const),
+      bottlesPerUnit: i.bottles_per_unit ?? 1,
+    })),
+    courier: {
+      provider: o.courier_provider,
+      trackingUrl: o.courier_tracking_url,
+      riderName: o.courier_rider_name,
+      riderPhone: o.courier_rider_phone,
+    },
+  };
+  return { row: o, order, brand };
+}
+
 export async function notifyOrder(
   orderId: string,
   event: NotifyEvent,
@@ -204,62 +280,9 @@ export async function notifyOrder(
     const cap = notificationCapabilities();
     const wanted = opts.channels ?? (["email", "sms"] as NotifyChannel[]);
 
-    const [{ data: row }, { data: items }, { data: settings }] = await Promise.all([
-      db.from("orders").select("*").eq("id", orderId).maybeSingle(),
-      db
-        .from("order_items")
-        .select("name, size, qty, price, unit, bottles_per_unit")
-        .eq("order_id", orderId),
-      db
-        .from("store_settings")
-        .select("store_name, support_email, support_phone")
-        .eq("id", true)
-        .maybeSingle(),
-    ]);
-    const o = row as OrderRow | null;
-    if (!o) return;
-
-    const brand = {
-      name: (settings?.store_name as string | undefined) || "Finkel Reserve",
-      supportEmail: (settings?.support_email as string | undefined) || null,
-      supportPhone: (settings?.support_phone as string | undefined) || null,
-      siteUrl: env("SITE_URL") || "https://finkelreserve.com",
-    };
-    const order: NotifyOrder = {
-      id: o.id,
-      customerName: o.customer_name,
-      total: Number(o.total),
-      subtotal: Number(o.subtotal),
-      shipping: Number(o.shipping),
-      discount: Number(o.discount),
-      address: [o.shipping_address, o.shipping_city, o.shipping_state]
-        .map((s) => (s ?? "").trim())
-        .filter(Boolean)
-        .join(", "),
-      items: (
-        (items ?? []) as {
-          name: string;
-          size: string | null;
-          qty: number;
-          price: number;
-          unit: string | null;
-          bottles_per_unit: number | null;
-        }[]
-      ).map((i) => ({
-        name: i.name,
-        size: i.size ?? "",
-        qty: i.qty,
-        price: Number(i.price),
-        unit: i.unit === "box" ? ("box" as const) : ("bottle" as const),
-        bottlesPerUnit: i.bottles_per_unit ?? 1,
-      })),
-      courier: {
-        provider: o.courier_provider,
-        trackingUrl: o.courier_tracking_url,
-        riderName: o.courier_rider_name,
-        riderPhone: o.courier_rider_phone,
-      },
-    };
+    const ctx = await loadNotifyContext(orderId);
+    if (!ctx) return;
+    const { row: o, order, brand } = ctx;
     const payOnDelivery = o.payment_method === "delivery";
 
     // ---- email

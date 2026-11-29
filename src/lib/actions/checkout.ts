@@ -3,7 +3,8 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { normalizeNgMobile } from "@/lib/phone";
 import { boxPricing } from "@/lib/box";
-import { notificationCapabilities, notifyOrder } from "./notify-server";
+import { notificationCapabilities } from "./notify-server";
+import { announceOrder } from "./order-alerts-server";
 import { getVerifiedUserId } from "./auth";
 import { checkRateLimit } from "./rate-limit";
 import { resolveCoupon } from "./coupons-server";
@@ -340,8 +341,8 @@ export const placeOrder = createServerFn({ method: "POST" })
     });
 
     // Pay-on-delivery orders are confirmed right now; Paystack orders are confirmed when the
-    // payment lands (webhook / verify-on-return both call notifyOrder — it de-duplicates).
-    if (data.paymentMethod === "delivery") await notifyOrder(order.id, "order_placed");
+    // payment lands (webhook / verify-on-return both call announceOrder, which de-duplicates).
+    if (data.paymentMethod === "delivery") await announceOrder(order.id, "order_placed");
 
     return { ok: true, orderId: order.id, total, paymentMethod: data.paymentMethod };
   });

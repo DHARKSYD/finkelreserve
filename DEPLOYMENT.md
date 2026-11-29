@@ -190,6 +190,28 @@ Good to know:
 
 ---
 
+## 6b. Order alerts for admins
+
+Admins are told by email, and optionally by text, when an order is placed (pay on delivery) or paid
+(online). It uses the SendGrid and Twilio settings you already have for customer messages, so the only
+new step is the database one:
+
+1. Run `20261123100000_admin_order_alerts` (it adds two private tables and one function).
+2. Make sure email is configured (`SENDGRID_API_KEY`, `NOTIFY_FROM_EMAIL`). Text alerts also need
+   `NOTIFY_SMS_ENABLED=true` and your Twilio settings, and Twilio's Nigeria rules apply (see the README).
+3. Deploy. Every active admin starts getting **email** alerts straight away, to the address they sign in
+   with. Each admin can switch email off, add a mobile number and turn on texts in **Admin, Settings,
+   Order alerts**, and send themselves a test from the same card.
+
+Good to know:
+
+- Only admins get alerts. A suspended or removed admin stops receiving them at once.
+- Unpaid online checkouts do not trigger an alert, only confirmed payments do.
+- If SendGrid or Twilio is down, the customer's order is never affected. The failure is recorded in
+  `admin_alert_log` and retried the next time that order's payment is confirmed.
+
+---
+
 ## 7. (Optional) Paystack
 
 Skip this if pay-on-delivery is enough for now — it works with zero extra setup, and everything
@@ -441,6 +463,7 @@ New migrations in this update, applied in order by `supabase db push`:
 | `20261116110000_super_admin_team_management` | Team register, guard rails and the Team screens' functions. Removes the API's ability to write roles (only super admin functions can). See section 6a. | Adds a table and fills it from the current admins. |
 | `20261116120000_attribute_server_order_changes` | Records which admin changed an order when a server function made the change, so the Team screens can credit it. Replaces one trigger function. | No. |
 | `20261116130000_lock_down_audit_log_writes` | Signed-in users can no longer write audit entries through the API (they could forge them). The server and the database triggers are unaffected. | No. |
+| `20261123100000_admin_order_alerts` | Each admin's order alert settings, a private alert log, and the list of who to alert. See section 6b. | No. Adds two private tables and a function. |
 
 All of these are safe to run more than once and none deletes data. Run the super admin
 migrations one at a time, in order. Take a database backup first

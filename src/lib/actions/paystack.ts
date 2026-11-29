@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { notifyOrder } from "./notify-server";
+import { announceOrder } from "./order-alerts-server";
 import { getVerifiedUserId } from "./auth";
 import { checkRateLimit } from "./rate-limit";
 
@@ -182,9 +182,9 @@ export const verifyPaystackPayment = createServerFn({ method: "POST" })
         .eq("id", orderId)
         .eq("payment_reference", data.reference)
         .select("id");
-      // Same confirmation the webhook sends; notifyOrder de-duplicates whichever arrives second.
+      // Same confirmation the webhook sends; announceOrder de-duplicates whichever arrives second.
       if (paystackStatus === "paid" && updated?.length)
-        await notifyOrder(orderId, "payment_received");
+        await announceOrder(orderId, "payment_received");
     }
 
     return { ok: true, status: paystackStatus, orderId };

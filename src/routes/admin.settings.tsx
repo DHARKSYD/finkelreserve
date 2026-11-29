@@ -1,3 +1,4 @@
+import { OrderAlertsCard } from "@/components/admin/OrderAlertsCard";
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -221,6 +222,8 @@ function SettingsPage() {
           full
         />
       </SettingsSection>
+
+      <OrderAlertsCard />
     </div>
   );
 }
