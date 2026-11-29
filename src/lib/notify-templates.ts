@@ -367,3 +367,31 @@ export function renderAdminOrderSms(
   const name = ascii(brand.name) || "Store";
   return `${ctx.test ? "TEST " : ""}${name}: new order #${orderRef(order.id)}, ${amount}, ${units} item${units === 1 ? "" : "s"}${city ? `, ${city}` : ""}. ${how}. ${adminOrdersUrl(brand)}`;
 }
+
+/**
+ * The WhatsApp version: the same facts as the text. WhatsApp only lets a business start a
+ * conversation with an approved template, so this returns the template's variables next to the
+ * plain wording. The template to submit for approval (category Utility, language English):
+ *
+ *   New order #{{1}} for {{2}} ({{3}}). {{4}}, {{5}}. Open the orders screen at {{6}} to process it.
+ *
+ * It starts and ends with fixed words on purpose: WhatsApp rejects a template that starts or ends
+ * with a variable. Plain ASCII and no product names, like the text (see the README).
+ */
+export function renderAdminOrderWhatsApp(
+  order: NotifyOrder,
+  brand: NotifyBrand,
+  ctx: AdminAlertContext,
+): { body: string; variables: Record<string, string> } {
+  const ref = `${ctx.test ? "TEST " : ""}${orderRef(order.id)}`;
+  const units = order.items.reduce((n, i) => n + i.qty, 0);
+  const amount = `NGN ${Math.round(order.total).toLocaleString("en-NG")}`;
+  const items = `${units} item${units === 1 ? "" : "s"}`;
+  const city = ascii(ctx.city) || "no city";
+  const how = ctx.payOnDelivery ? "pay on delivery" : "paid online";
+  const url = adminOrdersUrl(brand);
+  return {
+    body: `New order #${ref} for ${amount} (${how}). ${items}, ${city}. Open the orders screen at ${url} to process it.`,
+    variables: { "1": ref, "2": amount, "3": how, "4": items, "5": city, "6": url },
+  };
+}

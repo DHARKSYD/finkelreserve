@@ -22,7 +22,12 @@ export const useOrderAlertPrefs = () =>
 export const useSaveOrderAlertPrefs = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { emailEnabled: boolean; smsEnabled: boolean; phone: string }) => {
+    mutationFn: async (input: {
+      emailEnabled: boolean;
+      smsEnabled: boolean;
+      whatsappEnabled: boolean;
+      phone: string;
+    }) => {
       const res = await saveOrderAlertPrefs({ data: input });
       if (!res.ok) throw new Error(res.error);
       return res;
@@ -33,7 +38,7 @@ export const useSaveOrderAlertPrefs = () => {
 
 export const useSendTestOrderAlert = () =>
   useMutation({
-    mutationFn: async (channel: "email" | "sms") => {
+    mutationFn: async (channel: "email" | "sms" | "whatsapp") => {
       const res = await sendTestOrderAlert({ data: { channel } });
       if (!res.ok) throw new Error(res.error);
     },

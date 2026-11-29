@@ -196,9 +196,12 @@ Admins are told by email, and optionally by text, when an order is placed (pay o
 (online). It uses the SendGrid and Twilio settings you already have for customer messages, so the only
 new step is the database one:
 
-1. Run `20261123100000_admin_order_alerts` (it adds two private tables and one function).
+1. Run `20261123100000_admin_order_alerts` and then `20261123110000_admin_alerts_whatsapp` (two private
+   tables, a function, and the WhatsApp option).
 2. Make sure email is configured (`SENDGRID_API_KEY`, `NOTIFY_FROM_EMAIL`). Text alerts also need
    `NOTIFY_SMS_ENABLED=true` and your Twilio settings, and Twilio's Nigeria rules apply (see the README).
+   WhatsApp alerts need `NOTIFY_WHATSAPP_ENABLED=true`, `TWILIO_WHATSAPP_FROM` and, in production, an
+   approved template in `TWILIO_WHATSAPP_CONTENT_SID`. The README has the exact template text.
 3. Deploy. Every active admin starts getting **email** alerts straight away, to the address they sign in
    with. Each admin can switch email off, add a mobile number and turn on texts in **Admin, Settings,
    Order alerts**, and send themselves a test from the same card.
@@ -464,6 +467,7 @@ New migrations in this update, applied in order by `supabase db push`:
 | `20261116120000_attribute_server_order_changes` | Records which admin changed an order when a server function made the change, so the Team screens can credit it. Replaces one trigger function. | No. |
 | `20261116130000_lock_down_audit_log_writes` | Signed-in users can no longer write audit entries through the API (they could forge them). The server and the database triggers are unaffected. | No. |
 | `20261123100000_admin_order_alerts` | Each admin's order alert settings, a private alert log, and the list of who to alert. See section 6b. | No. Adds two private tables and a function. |
+| `20261123110000_admin_alerts_whatsapp` | Adds WhatsApp as a third alert channel (a switch per admin, and the log accepts it). Replaces the recipients function. See section 6b. | No. |
 
 All of these are safe to run more than once and none deletes data. Run the super admin
 migrations one at a time, in order. Take a database backup first

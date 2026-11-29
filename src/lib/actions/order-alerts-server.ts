@@ -2,6 +2,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   renderAdminOrderEmail,
   renderAdminOrderSms,
+  renderAdminOrderWhatsApp,
   type AdminAlertContext,
   type NotifyBrand,
   type NotifyEvent,
@@ -14,6 +15,8 @@ import {
   notifyOrder,
   sendEmail,
   sendSms,
+  sendWhatsApp,
+  whatsappAvailable,
   type NotifyChannel,
 } from "./notify-server";
 
@@ -34,12 +37,17 @@ const db = supabaseAdmin as unknown as { from: (table: string) => any; rpc: (fn:
 
 export type AlertEvent = Extract<NotifyEvent, "order_placed" | "payment_received">;
 
+/** Alerts can also go out on WhatsApp, which customer messages do not use. */
+export type AlertChannel = NotifyChannel | "whatsapp";
+
 type Recipient = {
   user_id: string;
   email: string;
   phone: string | null;
   email_enabled: boolean;
   sms_enabled: boolean;
+  /** Absent until the WhatsApp migration has run, which counts as off. */
+  whatsapp_enabled?: boolean;
 };
 
 async function loadRecipients(): Promise<Recipient[]> {
@@ -55,7 +63,7 @@ async function loadRecipients(): Promise<Recipient[]> {
 async function claim(
   orderId: string,
   userId: string,
-  channel: NotifyChannel,
+  channel: AlertChannel,
   recipient: string,
   provider: string,
 ): Promise<string | null> {
@@ -99,7 +107,7 @@ async function finish(
 async function deliver(args: {
   orderId: string;
   userId: string;
-  channel: NotifyChannel;
+  channel: AlertChannel;
   to: string;
   available: boolean;
   unavailableReason: string;
@@ -138,6 +146,7 @@ export async function notifyAdminsOfOrder(orderId: string, event: AlertEvent): P
     };
     const email = renderAdminOrderEmail(order, brand, alert);
     const sms = renderAdminOrderSms(order, brand, alert);
+    const whatsapp = renderAdminOrderWhatsApp(order, brand, alert);
 
     const jobs: Promise<void>[] = [];
     for (const r of recipients) {
@@ -165,6 +174,20 @@ export async function notifyAdminsOfOrder(orderId: string, event: AlertEvent): P
             available: cap.sms,
             unavailableReason: "SMS isn't enabled on this deployment",
             send: () => sendSms(phone, sms),
+          }),
+        );
+      }
+      if (r.whatsapp_enabled && r.phone) {
+        const phone = r.phone;
+        jobs.push(
+          deliver({
+            orderId,
+            userId: r.user_id,
+            channel: "whatsapp",
+            to: phone,
+            available: whatsappAvailable(),
+            unavailableReason: "WhatsApp isn't enabled on this deployment",
+            send: () => sendWhatsApp(phone, whatsapp),
           }),
         );
       }
@@ -224,7 +247,7 @@ function sampleOrder(): NotifyOrder {
 
 /** Sends one sample alert to one address or number. Used by the "send me a test" buttons. */
 export async function sendTestAdminAlert(
-  channel: NotifyChannel,
+  channel: AlertChannel,
   to: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
@@ -241,9 +264,14 @@ export async function sendTestAdminAlert(
     if (channel === "email") {
       if (!cap.email) return { ok: false, error: "Email isn't set up on this deployment yet." };
       await sendEmail(to, renderAdminOrderEmail(order, brand, alert), brand.name);
-    } else {
+    } else if (channel === "sms") {
       if (!cap.sms) return { ok: false, error: "SMS is switched off on this deployment." };
       await sendSms(to, renderAdminOrderSms(order, brand, alert));
+    } else {
+      if (!whatsappAvailable()) {
+        return { ok: false, error: "WhatsApp is switched off on this deployment." };
+      }
+      await sendWhatsApp(to, renderAdminOrderWhatsApp(order, brand, alert));
     }
     return { ok: true };
   } catch (err) {

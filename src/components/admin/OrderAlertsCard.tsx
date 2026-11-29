@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Bell } from "lucide-react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
@@ -7,6 +7,43 @@ import {
   useSaveOrderAlertPrefs,
   useSendTestOrderAlert,
 } from "@/lib/queries/order-alerts";
+
+type Channel = "email" | "sms" | "whatsapp";
+
+const TEST_DONE: Record<Channel, string> = {
+  email: "Test email sent. Check your inbox.",
+  sms: "Test text sent.",
+  whatsapp: "Test WhatsApp message sent.",
+};
+
+function ChannelRow({
+  id,
+  title,
+  hint,
+  warning,
+  checked,
+  onChange,
+}: {
+  id: string;
+  title: string;
+  hint: ReactNode;
+  warning?: string | null;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <label htmlFor={id} className="text-sm font-semibold">
+          {title}
+        </label>
+        <p className="text-xs text-muted-foreground break-words">{hint}</p>
+        {warning && <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">{warning}</p>}
+      </div>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+    </div>
+  );
+}
 
 // Each admin's own order alert settings. They save separately from the store settings above:
 // they belong to the person, not to the store.
@@ -17,6 +54,7 @@ export function OrderAlertsCard() {
 
   const [emailOn, setEmailOn] = useState(true);
   const [smsOn, setSmsOn] = useState(false);
+  const [whatsappOn, setWhatsappOn] = useState(false);
   const [phone, setPhone] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -25,6 +63,7 @@ export function OrderAlertsCard() {
     if (!prefs.data) return;
     setEmailOn(prefs.data.emailEnabled);
     setSmsOn(prefs.data.smsEnabled);
+    setWhatsappOn(prefs.data.whatsappEnabled);
     setPhone(prefs.data.phone ?? "");
   }, [prefs.data]);
 
@@ -33,12 +72,13 @@ export function OrderAlertsCard() {
     !!saved &&
     (emailOn !== saved.emailEnabled ||
       smsOn !== saved.smsEnabled ||
+      whatsappOn !== saved.whatsappEnabled ||
       phone.trim() !== (saved.phone ?? ""));
 
   function handleSave() {
     setError(null);
     save.mutate(
-      { emailEnabled: emailOn, smsEnabled: smsOn, phone },
+      { emailEnabled: emailOn, smsEnabled: smsOn, whatsappEnabled: whatsappOn, phone },
       {
         onSuccess: () => toast.success("Alert settings saved."),
         onError: (e) => setError(e instanceof Error ? e.message : "Could not save."),
@@ -46,15 +86,23 @@ export function OrderAlertsCard() {
     );
   }
 
-  function handleTest(channel: "email" | "sms") {
+  function handleTest(channel: Channel) {
     test.mutate(channel, {
-      onSuccess: () =>
-        toast.success(
-          channel === "email" ? "Test email sent. Check your inbox." : "Test text sent.",
-        ),
+      onSuccess: () => toast.success(TEST_DONE[channel]),
       onError: (e) => toast.error(e instanceof Error ? e.message : "The test could not be sent."),
     });
   }
+
+  const testButton = (channel: Channel, label: string, available: boolean | undefined) => (
+    <button
+      type="button"
+      onClick={() => handleTest(channel)}
+      disabled={dirty || test.isPending || !available || (channel !== "email" && !saved?.phone)}
+      className="rounded-full bg-surface-2 px-5 py-2.5 text-sm font-bold disabled:opacity-60"
+    >
+      {label}
+    </button>
+  );
 
   return (
     <section className="glass rounded-2xl p-5 sm:p-6">
@@ -89,63 +137,64 @@ export function OrderAlertsCard() {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <label htmlFor="alert-email" className="text-sm font-semibold">
-                Email me
-              </label>
-              <p className="text-xs text-muted-foreground break-all">
-                {saved?.loginEmail ? `Sent to ${saved.loginEmail}` : "Sent to your sign-in email"}
-              </p>
-              {saved && !saved.canEmail && (
-                <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-                  Email isn't set up on this deployment yet, so nothing will send.
-                </p>
-              )}
-            </div>
-            <Switch id="alert-email" checked={emailOn} onCheckedChange={setEmailOn} />
-          </div>
+          <ChannelRow
+            id="alert-email"
+            title="Email me"
+            hint={saved?.loginEmail ? `Sent to ${saved.loginEmail}` : "Sent to your sign-in email"}
+            warning={
+              saved && !saved.canEmail
+                ? "Email isn't set up on this deployment yet, so nothing will send."
+                : null
+            }
+            checked={emailOn}
+            onChange={setEmailOn}
+          />
+          <ChannelRow
+            id="alert-sms"
+            title="Text me"
+            hint="A short SMS with the order number, the amount and the city."
+            warning={
+              saved && !saved.canSms
+                ? "Text messages are switched off on this deployment. See the deployment guide to turn them on."
+                : null
+            }
+            checked={smsOn}
+            onChange={setSmsOn}
+          />
+          <ChannelRow
+            id="alert-whatsapp"
+            title="WhatsApp me"
+            hint="The same short message, on WhatsApp."
+            warning={
+              saved && !saved.canWhatsapp
+                ? "WhatsApp is switched off on this deployment. See the deployment guide to turn it on."
+                : null
+            }
+            checked={whatsappOn}
+            onChange={setWhatsappOn}
+          />
 
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <label htmlFor="alert-sms" className="text-sm font-semibold">
-                  Text me
-                </label>
-                <p className="text-xs text-muted-foreground">
-                  A short SMS with the order number, the amount and the city.
-                </p>
-                {saved && !saved.canSms && (
-                  <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-                    Text messages are switched off on this deployment. See the deployment guide to
-                    turn them on.
-                  </p>
-                )}
-              </div>
-              <Switch id="alert-sms" checked={smsOn} onCheckedChange={setSmsOn} />
-            </div>
-            <div>
-              <label htmlFor="alert-phone" className="text-xs font-semibold text-muted-foreground">
-                Your mobile number
-              </label>
-              <input
-                id="alert-phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="0803 123 4567"
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? "alert-error" : undefined}
-                className="mt-1 w-full bg-input rounded-lg px-4 py-2.5 text-sm outline-none focus:ring-2 ring-primary"
-              />
-              {error && (
-                <p id="alert-error" role="alert" className="mt-1 text-xs text-destructive">
-                  {error}
-                </p>
-              )}
-            </div>
+          <div>
+            <label htmlFor="alert-phone" className="text-xs font-semibold text-muted-foreground">
+              Your mobile number (used for texts and WhatsApp)
+            </label>
+            <input
+              id="alert-phone"
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="0803 123 4567"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "alert-error" : undefined}
+              className="mt-1 w-full bg-input rounded-lg px-4 py-2.5 text-sm outline-none focus:ring-2 ring-primary"
+            />
+            {error && (
+              <p id="alert-error" role="alert" className="mt-1 text-xs text-destructive">
+                {error}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -157,22 +206,9 @@ export function OrderAlertsCard() {
             >
               {save.isPending ? "Saving…" : "Save alerts"}
             </button>
-            <button
-              type="button"
-              onClick={() => handleTest("email")}
-              disabled={dirty || test.isPending || !saved?.canEmail}
-              className="rounded-full bg-surface-2 px-5 py-2.5 text-sm font-bold disabled:opacity-60"
-            >
-              Send test email
-            </button>
-            <button
-              type="button"
-              onClick={() => handleTest("sms")}
-              disabled={dirty || test.isPending || !saved?.canSms || !saved?.phone}
-              className="rounded-full bg-surface-2 px-5 py-2.5 text-sm font-bold disabled:opacity-60"
-            >
-              Send test text
-            </button>
+            {testButton("email", "Send test email", saved?.canEmail)}
+            {testButton("sms", "Send test text", saved?.canSms)}
+            {testButton("whatsapp", "Send test WhatsApp", saved?.canWhatsapp)}
           </div>
           {dirty && (
             <p className="text-xs text-muted-foreground">Save your changes, then send a test.</p>

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { normalizeNgMobile } from "@/lib/phone";
 import { requireAdmin } from "./auth";
-import { notificationCapabilities } from "./notify-server";
+import { notificationCapabilities, whatsappAvailable } from "./notify-server";
 import { sendTestAdminAlert } from "./order-alerts-server";
 
 // Same documented types.ts gap as notify-server.ts.
@@ -15,11 +15,13 @@ export type OrderAlertPrefs = {
   loginEmail: string | null;
   emailEnabled: boolean;
   smsEnabled: boolean;
+  whatsappEnabled: boolean;
   /** Saved in international form (+234...), or null. */
   phone: string | null;
   /** What this deployment can actually send, so the screen can say so honestly. */
   canEmail: boolean;
   canSms: boolean;
+  canWhatsapp: boolean;
 };
 
 export type OrderAlertResult<T extends object = object> =
@@ -46,7 +48,7 @@ export const getOrderAlertPrefs = createServerFn({ method: "POST" }).handler(
     const [{ data: prefs }, { data: userRes }] = await Promise.all([
       db
         .from("admin_alert_prefs")
-        .select("email_enabled, sms_enabled, phone")
+        .select("email_enabled, sms_enabled, whatsapp_enabled, phone")
         .eq("user_id", adminId)
         .maybeSingle(),
       supabaseAdmin.auth.admin.getUserById(adminId),
@@ -58,9 +60,11 @@ export const getOrderAlertPrefs = createServerFn({ method: "POST" }).handler(
         loginEmail: userRes?.user?.email ?? null,
         emailEnabled: (prefs?.email_enabled as boolean | undefined) ?? true,
         smsEnabled: (prefs?.sms_enabled as boolean | undefined) ?? false,
+        whatsappEnabled: (prefs?.whatsapp_enabled as boolean | undefined) ?? false,
         phone: (prefs?.phone as string | null | undefined) ?? null,
         canEmail: cap.email,
         canSms: cap.sms,
+        canWhatsapp: whatsappAvailable(),
       },
     };
   },
@@ -69,6 +73,7 @@ export const getOrderAlertPrefs = createServerFn({ method: "POST" }).handler(
 const prefsSchema = z.object({
   emailEnabled: z.boolean(),
   smsEnabled: z.boolean(),
+  whatsappEnabled: z.boolean(),
   phone: z.string().trim().max(30).nullish(),
 });
 
@@ -87,8 +92,8 @@ export const saveOrderAlertPrefs = createServerFn({ method: "POST" })
     if (typed && !phone) {
       return { ok: false, error: "Enter a Nigerian mobile number, for example 0803 123 4567." };
     }
-    if (data.smsEnabled && !phone) {
-      return { ok: false, error: "Add your mobile number to get text alerts." };
+    if ((data.smsEnabled || data.whatsappEnabled) && !phone) {
+      return { ok: false, error: "Add your mobile number to get text or WhatsApp alerts." };
     }
 
     const { error } = await db.from("admin_alert_prefs").upsert(
@@ -96,6 +101,7 @@ export const saveOrderAlertPrefs = createServerFn({ method: "POST" })
         user_id: adminId,
         email_enabled: data.emailEnabled,
         sms_enabled: data.smsEnabled,
+        whatsapp_enabled: data.whatsappEnabled,
         phone,
         updated_at: new Date().toISOString(),
       },
@@ -108,7 +114,7 @@ export const saveOrderAlertPrefs = createServerFn({ method: "POST" })
     return { ok: true, phone };
   });
 
-const testSchema = z.object({ channel: z.enum(["email", "sms"]) });
+const testSchema = z.object({ channel: z.enum(["email", "sms", "whatsapp"]) });
 
 /** Sends a sample alert to THIS admin only (their sign-in email, or their saved number). */
 export const sendTestOrderAlert = createServerFn({ method: "POST" })

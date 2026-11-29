@@ -224,14 +224,44 @@ to configure.
 
 - **Email** is on by default, to the address the admin signs in with. **Text** is off until the admin adds a
   Nigerian mobile number and turns it on, and it only sends where SMS is enabled (`NOTIFY_SMS_ENABLED`).
-- Each admin sets their own in **Admin, Settings, Order alerts**, which also has **Send test email** and
-  **Send test text** buttons.
+- **WhatsApp** is off until the admin turns it on (it uses the same mobile number), and it only sends where
+  `NOTIFY_WHATSAPP_ENABLED=true` and a WhatsApp sender is set up on your Twilio account
+  (`TWILIO_WHATSAPP_FROM`).
+- Each admin sets their own in **Admin, Settings, Order alerts**, which also has **Send test email**,
+  **Send test text** and **Send test WhatsApp** buttons.
 - Suspending or removing an admin (Admin, Team) stops their alerts at once.
 - The text is short plain ASCII: order number, amount, item count and city. It never names products or the
   customer (see the Twilio rules above). The email carries the full details.
-- Every send is recorded in `admin_alert_log` (private, server only). The unique key
+- Every send (email, text or WhatsApp) is recorded in `admin_alert_log` (private, server only). The unique key
   `(order, channel, recipient)` keeps it to one alert each when the webhook and the return page both fire.
   There is no retry job: a failed alert is retried the next time that order's payment is confirmed.
+
+### Setting up WhatsApp alerts
+
+WhatsApp only lets a business **start** a conversation with a pre-approved message template. Free text is
+only allowed inside the 24 hours after the person last wrote to your number, so an alert that arrives on
+its own needs a template:
+
+1. In Twilio, add a WhatsApp sender, then create a **Content template** (category **Utility**, language
+   English) with this text. It starts and ends with fixed words on purpose, because WhatsApp rejects a
+   template that starts or ends with a variable:
+
+   `New order #{{1}} for {{2}} ({{3}}). {{4}}, {{5}}. Open the orders screen at {{6}} to process it.`
+
+2. Wait for approval, then set `TWILIO_WHATSAPP_CONTENT_SID` to the template's id (it starts with `HX`),
+   `TWILIO_WHATSAPP_FROM` to your sender (for example `whatsapp:+14155238886`), and
+   `NOTIFY_WHATSAPP_ENABLED=true`.
+3. To try it before approval, use Twilio's WhatsApp **sandbox**: each admin first sends the sandbox join
+   code from their phone. Leave `TWILIO_WHATSAPP_CONTENT_SID` empty and the plain text version is sent,
+   which works inside the sandbox's 24 hour window. If a message fails with Twilio error 63016, the window
+   has closed and the template is needed.
+
+The variables are: 1 order number, 2 amount, 3 `pay on delivery` or `paid online`, 4 item count, 5 city,
+6 the orders screen link. The message names no products and no customer.
+
+WhatsApp's business policies restrict alcohol-related businesses and content, and your Twilio sender is
+reviewed by Meta. Ask Twilio to confirm in writing that your account may use WhatsApp for a drinks
+retailer before you rely on it, the same as for SMS.
 
 ## Wine Guide (blog)
 

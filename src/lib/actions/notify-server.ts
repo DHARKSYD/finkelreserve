@@ -96,13 +96,9 @@ export async function sendEmail(
   return { id: res.headers.get("x-message-id") };
 }
 
-export async function sendSms(to: string, body: string): Promise<{ id: string | null }> {
+/** One call to Twilio's Messages API. Texts and WhatsApp messages both go through it. */
+async function postTwilio(params: URLSearchParams): Promise<{ id: string | null }> {
   const sid = env("TWILIO_ACCOUNT_SID");
-  const params = new URLSearchParams({ To: to, Body: body });
-  const service = env("TWILIO_MESSAGING_SERVICE_SID");
-  if (service) params.set("MessagingServiceSid", service);
-  else params.set("From", env("TWILIO_FROM"));
-
   const res = await timedFetch(
     `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
     {
@@ -125,6 +121,51 @@ export async function sendSms(to: string, body: string): Promise<{ id: string | 
     );
   }
   return { id: json?.sid ?? null };
+}
+
+export async function sendSms(to: string, body: string): Promise<{ id: string | null }> {
+  const params = new URLSearchParams({ To: to, Body: body });
+  const service = env("TWILIO_MESSAGING_SERVICE_SID");
+  if (service) params.set("MessagingServiceSid", service);
+  else params.set("From", env("TWILIO_FROM"));
+  return postTwilio(params);
+}
+
+/**
+ * Can this deployment send WhatsApp messages? It needs its own switch, like SMS, plus a WhatsApp
+ * sender on the Twilio account. Kept apart from notificationCapabilities() on purpose: that one is
+ * shown to customers at checkout and WhatsApp is only used for admin alerts so far.
+ */
+export function whatsappAvailable(): boolean {
+  return (
+    env("NOTIFY_WHATSAPP_ENABLED") === "true" &&
+    Boolean(env("TWILIO_ACCOUNT_SID") && env("TWILIO_AUTH_TOKEN") && env("TWILIO_WHATSAPP_FROM"))
+  );
+}
+
+/**
+ * A WhatsApp message through Twilio. WhatsApp only lets a business START a conversation with an
+ * approved template, so when TWILIO_WHATSAPP_CONTENT_SID is set the template is sent with the
+ * variables. Without it the plain text is sent, which only works inside a 24 hour window after the
+ * person last wrote to your number (or in Twilio's sandbox once they have joined it).
+ */
+export async function sendWhatsApp(
+  to: string,
+  message: { body: string; variables: Record<string, string> },
+): Promise<{ id: string | null }> {
+  const from = env("TWILIO_WHATSAPP_FROM");
+  const params = new URLSearchParams({
+    To: `whatsapp:${to}`,
+    From: from.startsWith("whatsapp:") ? from : `whatsapp:${from}`,
+  });
+  const contentSid = env("TWILIO_WHATSAPP_CONTENT_SID");
+  if (contentSid) {
+    params.set("ContentSid", contentSid);
+    params.set("ContentVariables", JSON.stringify(message.variables));
+  } else {
+    params.set("Body", message.body);
+  }
+  return postTwilio(params);
 }
 
 /**
